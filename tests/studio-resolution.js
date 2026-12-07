@@ -188,6 +188,61 @@ const server=http.createServer((req,res)=>{
    assert.match(await page.textContent('#wbDimensions'),/历史记录未保存请求尺寸/);
    passed('native select keyboard, narrow dark layout, reduced motion and legacy history dimensions');await context.close();
   }
+  {
+   const {context,page}=await setup();
+   await page.click('#wbHMore');await page.waitForSelector('#historyEmpty:visible');
+   assert.equal(new URL(page.url()).hash,'#history');assert.equal(await page.locator('#studio').isVisible(),false);
+   await page.reload();await page.waitForSelector('#historyEmpty:visible');
+   await page.click('#historyBack');await page.waitForSelector('#studio:visible');
+   await page.goBack();await page.waitForSelector('#historyEmpty:visible');
+   await page.goForward();await page.waitForSelector('#studio:visible');
+   passed('history has an independent route, empty state, direct reload, return and browser back/forward navigation');
+   await page.setInputFiles('#wbFile',path.join(__dirname,'fixtures/person.png'));await page.setInputFiles('#wbGFile',path.join(__dirname,'fixtures/mk1.png'));
+   await go(page);
+   // Use the existing DB schema, including legacy records and newer records belonging to other accounts.
+   await page.evaluate(async()=>{
+    const r=WB._W.results[0],database=await new Promise((resolve,reject)=>{const q=indexedDB.open('lk-studio',1);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)});
+    await new Promise((resolve,reject)=>{const t=database.transaction('h','readwrite'),s=t.objectStore('h');for(let i=1;i<50;i++)s.put({...r,t:r.t-i*60000,mode:i%2?'tryon':'gen'});for(const owner of ['history-owner','other-owner'])s.put({...r,t:r.t+(owner==='history-owner'?1e6:2e6),owner,model:owner});t.oncomplete=resolve;t.onerror=()=>reject(t.error)});database.close();
+   });
+   await go(page);await page.waitForFunction(()=>WB._W.hist?.length===40);
+   await page.click('#wbHMore');await page.waitForFunction(()=>document.querySelectorAll('.history-card').length===24);
+   assert.doesNotMatch(await page.textContent('#historyGrid'),/history-owner|other-owner/);
+   await page.click('#historyMore');await page.waitForFunction(()=>document.querySelectorAll('.history-card').length===48);
+   await page.click('#historyMore');await page.waitForFunction(()=>document.querySelectorAll('.history-card').length===51);
+   assert.equal(await page.locator('#historyMore').isVisible(),false);
+   const keys=await page.locator('[data-history-preview]').evaluateAll(nodes=>nodes.map(n=>+n.dataset.historyPreview));assert.equal(new Set(keys).size,51);assert.deepEqual(keys,[...keys].sort((a,b)=>b-a));
+   passed('history pages beyond 40 retained records in descending order without duplicates or other-account results');
+   const photo=page.locator('[data-history-preview]').last();await photo.focus();await page.keyboard.press('Enter');await page.waitForFunction(()=>document.querySelector('#wbPreviewImg').naturalWidth>0);
+   assert.equal(await page.locator('#wbPreview').evaluate(e=>e.open),true);
+   await page.keyboard.press('Escape');assert.equal(await photo.evaluate(e=>e===document.activeElement),true);
+   const [download]=await Promise.all([page.waitForEvent('download'),page.locator('[data-history-download]').last().click()]);assert.deepEqual(fs.readFileSync(await download.path()),fixture);
+   await page.locator('[data-history-use]').last().click();await page.waitForSelector('#studio:visible');assert.equal(await page.locator('#wbCmp').isVisible(),true);
+   await page.goBack();await page.waitForFunction(()=>document.querySelectorAll('.history-card').length===24);
+   await page.locator('[data-history-delete]').first().click();await page.waitForSelector('#toast.act');await page.click('#toast button');await page.waitForFunction(()=>!document.querySelector('#historyMore').disabled);
+   await page.click('#historyBack');await page.waitForFunction(()=>WB._W.hist?.length===40);
+   await page.click('#wbHClr');await page.waitForFunction(()=>WB._W.hist?.length===0);assert.match(await page.textContent('#toast'),/已清空 51 条/);
+   await page.click('#toast button');await page.waitForFunction(()=>WB._W.hist?.length===40);
+   passed('history previews support keyboard/focus return, downloads retain original bytes, workbench use and delete/clear undo include records beyond the sidebar');
+   await page.click('#wbHMore');await page.waitForFunction(()=>document.querySelectorAll('.history-card').length===24);
+   // A transient IndexedDB failure offers a retry without discarding saved records.
+   await page.evaluate(()=>{const original=IDBDatabase.prototype.transaction;IDBDatabase.prototype.transaction=function(...args){IDBDatabase.prototype.transaction=original;throw Error('fixture read failure')};return WB.showHistory()});
+   assert.match(await page.textContent('#historyStatus'),/读取失败/);assert.equal(await page.textContent('#historyMore'),'重试');
+   await page.click('#historyMore');await page.waitForFunction(()=>document.querySelectorAll('.history-card').length===24);
+   await page.evaluate(()=>{PWAccess.state.user={id:'history-owner'};document.dispatchEvent(new CustomEvent('posewear-library-access-change'))});
+   await page.waitForFunction(()=>document.querySelector('.history-info p')?.textContent.includes('history-owner'));
+   await page.locator('[data-history-preview]').first().click();await page.waitForSelector('#wbPreview[open]');
+   await page.evaluate(()=>{PWAccess.state.user=null;document.dispatchEvent(new CustomEvent('posewear-library-access-change'))});
+   await page.waitForFunction(()=>!document.querySelector('#wbPreview').open&&document.querySelectorAll('.history-card').length===24);
+   assert.doesNotMatch(await page.textContent('#historyGrid'),/history-owner|other-owner/);
+   passed('history read failures recover with retry; account changes immediately remove private previews and stale records');
+   await page.screenshot({path:path.join(artifacts,'history-desktop.png')});
+   await page.setViewportSize({width:390,height:844});await page.evaluate(()=>{document.documentElement.dataset.theme='dark'});
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+   assert.equal(await page.locator('#historyGrid').evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length),2);
+   await page.screenshot({path:path.join(artifacts,'history-mobile-dark.png')});
+   await page.locator('[data-history-preview]').first().click();await page.waitForSelector('#wbPreview[open]');await page.keyboard.press('Escape');
+   passed('history remains usable in a narrow two-column dark layout and reuses the original-image modal');await context.close();
+  }
   assert.deepEqual(errors,[]);fs.writeFileSync(path.join(artifacts,'results.json'),JSON.stringify({checks,errors},null,2));console.log(`PASS ${checks.length} checks; zero browser errors; all model requests mocked`);
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 })().catch(error=>{console.error(error);server.close();process.exitCode=1;});

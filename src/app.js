@@ -69,7 +69,7 @@ function toggleSel(k){const i=st.sel.indexOf(k);i>=0?st.sel.splice(i,1):st.sel.p
 function combo(lang){const its=st.sel.map(k=>ITEMS[k]).filter(ok),p=its.filter(i=>i.type=='pose'),d=its.filter(i=>i.type=='depth'),c=its.filter(i=>i.type=='costume'),r=its.filter(i=>i.type=='portrait');
  if(lang=='en')return['masterpiece, best quality, 1girl',...r.map(i=>i.en.replace(/, consistent facial features, face reference$/,'')),...c.map(i=>i.en.replace(/^\w+ outfit, /,'')),...p.map(i=>prompt(i,'en')),...d.map(i=>'depth reference, '+prompt(i,'en'))].join(', ');
  return['杰作，最佳画质，一位女性',...r.map(i=>'人物：'+i.len+(i.st?'，'+i.st:'')),...c.map(i=>i.zh.replace(/。$/,'')),...p.map(i=>'摆出「'+prompt(i,'zh')+'」的姿势'),...d.map(i=>'深度姿势参考：'+prompt(i,'zh'))].join('；')+'。'}
-function tray(added){const n=st.sel.length;if(st.tab=='studio'){$('#tray').hidden=true;document.body.classList.remove('tray');return}$('#tray').hidden=!n;document.body.classList.toggle('tray',n>0);if(!n)return;if(added&&innerWidth>760)$('#tray').classList.remove('min');if(added&&innerWidth<=760&&n==1){$('#tray').classList.add('min');$('#trayMin').textContent='展开'}
+function tray(added){const n=st.sel.length;if(st.tab=='studio'||st.tab=='history'){$('#tray').hidden=true;document.body.classList.remove('tray');return}$('#tray').hidden=!n;document.body.classList.toggle('tray',n>0);if(!n)return;if(added&&innerWidth>760)$('#tray').classList.remove('min');if(added&&innerWidth<=760&&n==1){$('#tray').classList.add('min');$('#trayMin').textContent='展开'}
  const p=st.sel.filter(k=>k[0]=='p').length,dd=st.sel.filter(k=>k[0]=='d').length,rr=st.sel.filter(k=>k[0]=='r').length;$('#trayN').textContent=[p&&`${p} 个姿势`,dd&&`${dd} 个深度姿势`,n-p-dd-rr&&`${n-p-dd-rr} 套服装`,rr&&`${rr} 个人像`].filter(Boolean).join(' · ');
  $$('[data-tl]').forEach(b=>b.classList.toggle('on',b.dataset.tl==st.tl));
  $('#trayItems').innerHTML=st.sel.map(k=>ITEMS[k]?`<div><img src="${esc(thumb(ITEMS[k]))}"${ITEMS[k].ref?` referrerpolicy="${esc(ITEMS[k].ref)}"`:''} alt="${esc(title(ITEMS[k]))}"><em>${TL(ITEMS[k])}</em><b data-k="${k}" title="移除" role="button" aria-label="移除">×</b></div>`:'').join('');$('#trayText').textContent=combo(st.tl)}
@@ -96,8 +96,8 @@ function setLang(l,quiet){st.lang=l;SV('lang',l);document.documentElement.datase
 $$('button[data-lang]').forEach(b=>b.onclick=()=>setLang(b.dataset.lang));
 // 标签页
 function moveInd(){const b=$('.tabs button.on'),ind=$('.ind');if(!b)return;ind.style.width=b.offsetWidth+'px';ind.style.transform=`translateX(${b.offsetLeft}px)`}
-async function setTab(t,openId){if(t==='depth'&&!st.adult){history.replaceState(null,'','#pose');return setTab('pose')}$('#porNote').hidden=t!='portrait';$('#depthNote').hidden=t!='depth';document.body.classList.toggle('depth',t=='depth');if(t=='studio'){st.tab=t;$$('.tabs button').forEach(b=>{b.classList.toggle('on',b.dataset.tab==t);b.setAttribute('aria-selected',b.dataset.tab==t)});moveInd();document.title='试穿 · 衣姿 PoseWear';history.replaceState(null,'','#studio');document.body.classList.add('studio');$('#studio').hidden=false;$('#tray').hidden=true;scrollTo({top:0});window.WB&&WB.show();return}
- if(document.body.classList.contains('studio')){document.body.classList.remove('studio');$('#studio').hidden=true;tray()}
+async function setTab(t,openId){document.dispatchEvent(new CustomEvent('posewear-tab-change',{detail:{tab:t}}));if(t==='depth'&&!st.adult){history.replaceState(null,'','#pose');return setTab('pose')}$('#porNote').hidden=t!='portrait';$('#depthNote').hidden=t!='depth';document.body.classList.toggle('depth',t=='depth');if(t=='studio'||t=='history'){const isHistory=t=='history';st.tab=t;$$('.tabs button').forEach(b=>{b.classList.toggle('on',b.dataset.tab=='studio');b.setAttribute('aria-selected',b.dataset.tab=='studio')});moveInd();document.title=(isHistory?'生成记录':'试穿')+' · 衣姿 PoseWear';history.replaceState(null,'','#'+t);document.body.classList.add('studio');document.body.classList.toggle('studio-history',isHistory);$('#studio').hidden=isHistory;$('#studioHistory').hidden=!isHistory;$('#tray').hidden=true;scrollTo({top:0});if(window.WB)isHistory?WB.showHistory():WB.show();return}
+ if(document.body.classList.contains('studio')){document.body.classList.remove('studio','studio-history');$('#studio').hidden=true;$('#studioHistory').hidden=true;tray()}
  const changed=st.tab!=t;st.tab=t;if(changed)grid.classList.add('gbusy');st.f={};st.q='';$('#q').value='';$('#qx').hidden=true;
  $$('.tabs button').forEach(b=>{b.classList.toggle('on',b.dataset.tab==t);b.setAttribute('aria-selected',b.dataset.tab==t)});moveInd();
  document.title=TNAME[t]+' · 衣姿 PoseWear';if(!openId)history.replaceState(null,'','#'+t);
@@ -157,10 +157,10 @@ const share=()=>copy(location.href,'分享链接');
 $('#lbSide').onclick=e=>{const it=st.list[li],t=e.target.closest('button');if(!t)return;if(t.dataset.ai){setAng(it,+t.dataset.ai);lbDraw()}if(t.dataset.c)copy(prompt(it,t.dataset.c),t.dataset.c=='en'?'英文提示词':'中文描述');if(t.dataset.x=='fav')toggleFav(it.k);if(t.dataset.x=='sel')toggleSel(it.k);if(t.dataset.x=='share')share();if(t.dataset.x=='try'){lbClose();window.WB&&WB.pick(it)}};
 const step=d=>{li=(li+d+st.list.length)%st.list.length;lbDraw();if(!RM)$('#lbImg').animate([{opacity:.3,transform:`translateX(${d*30}px)`},{opacity:1,transform:'none'}],{duration:320,easing:'cubic-bezier(.16,1,.3,1)'})};
 $('.lb-bg').onclick=lbClose;$('.lb-x').onclick=lbClose;$('.prev').onclick=()=>step(-1);$('.next').onclick=()=>step(1);
-addEventListener('keydown',e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;if(document.querySelector('#accessDialog[open],#wbPreview[open]'))return;const ae=document.activeElement,inp=ae&&/^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName);
+addEventListener('keydown',e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;if(document.querySelector('#accessDialog[open],#wbPreview[open],#wardrobeDialog[open]'))return;const ae=document.activeElement,inp=ae&&/^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName);
  if(e.key=='Escape'){if(!$('#privBox').hidden)return $('#privBox').hidden=true;if(!$('#helpBox').hidden)return $('#helpBox').hidden=true;if(!$('#lb').hidden)return lbClose();drawer(false);if(inp)ae.blur();return}if(inp)return;
  if(e.key=='?'){$('#helpBox').hidden=!$('#helpBox').hidden;return}const k=e.key.toLowerCase();
- if($('#lb').hidden){if(e.key=='/'){e.preventDefault();$('#q').focus()}else if(k=='r'&&st.tab!='studio'&&!$('#rand').hidden)randPick();else if(k=='t')theme();else if(k=='l')setLang(st.lang=='zh'?'en':'zh');else if('1234567'.includes(e.key)){const visible=[...$$('.tabs button:not([hidden])')];if(visible[e.key-1])setTab(visible[e.key-1].dataset.tab)};return}
+ if($('#lb').hidden){if(e.key=='/'&&!document.body.classList.contains('studio')){e.preventDefault();$('#q').focus()}else if(k=='r'&&!document.body.classList.contains('studio')&&!$('#rand').hidden)randPick();else if(k=='t')theme();else if(k=='l')setLang(st.lang=='zh'?'en':'zh');else if('1234567'.includes(e.key)){const visible=[...$$('.tabs button:not([hidden])')];if(visible[e.key-1])setTab(visible[e.key-1].dataset.tab)};return}
  const it=st.list[li];if(e.key=='ArrowLeft')step(-1);else if(e.key=='ArrowRight')step(1);
  else if(/Arrow(Up|Down)/.test(e.key)&&it.angles){e.preventDefault();setAng(it,(it.ai+(e.key=='ArrowUp'?-1:1)+it.angles.length)%it.angles.length);lbDraw()}
  else if(k=='f')toggleFav(it.k);else if(k=='a')toggleSel(it.k);else if(k=='c')copy(prompt(it,'zh'),'中文描述');else if(k=='s')share();
@@ -171,7 +171,7 @@ function countUp(){$$('.stats b').forEach(b=>{const n=+(st.adult&&b.dataset.na||
 // 路由
 function openById(id){let i=st.list.findIndex(x=>x.id==id);if(i>=0)return lbOpen(i);const it=(DATA[st.tab]||[]).find(x=>x.id==id);if(!it)return toast('未找到该条目');
  if(!ok(it))return ageAsk(()=>openById(id));st.f={};st.q='';$('#q').value='';drawFilters();apply();i=st.list.findIndex(x=>x.id==id);if(i>=0)lbOpen(i)}
-function route(){const [t,id]=location.hash.slice(1).split('/');const tab=TABS.includes(t)?t:'pose';if(!id&&tab==st.tab&&st.list.length)return;if(tab!=st.tab||!st.list.length||!id)setTab(tab,id&&decodeURIComponent(id));else openById(decodeURIComponent(id))}
+function route(){const [t,id]=location.hash.slice(1).split('/');const tab=t==='history'?'history':TABS.includes(t)?t:'pose';if(!id&&tab==st.tab&&st.list.length)return;if(tab!=st.tab||!st.list.length||!id)setTab(tab,id&&decodeURIComponent(id));else openById(decodeURIComponent(id))}
 // Account capabilities are authoritative; local preferences never grant access.
 function ageSet(on){st.adult=Boolean(on);$$('[data-depth-only],[data-tab=depth]').forEach(el=>el.hidden=!st.adult);document.body.classList.toggle('adult',st.adult);counts();countUp()}
 function ageAsk(callback){window.PWAccess.adultAsk(callback)}
@@ -184,7 +184,7 @@ async function accessChanged(on){
  $('#lb').hidden=true;$('#lbImg').removeAttribute('src');$('#lbImg').removeAttribute('srcset');delete $('#lbImg').dataset.src;$('#lbSide').replaceChildren();document.body.style.overflow='';lbPushed=false;
  st.list=st.list.filter(it=>!it.a);grid.querySelectorAll('.card').forEach(el=>{if(removed.has(el.dataset.k))el.remove()});tray();
  document.dispatchEvent(new CustomEvent('posewear-library-access-change',{detail:{adult:st.adult}}));
- const tab=st.tab;if(tab==='depth'&&!st.adult){history.replaceState(null,'','#pose');return setTab('pose')}if(!tab||tab==='studio')return;
+ const tab=st.tab;if(tab==='depth'&&!st.adult){history.replaceState(null,'','#pose');return setTab('pose')}if(!tab||tab==='studio'||tab==='history')return;
  try{if(tab==='fav')await needKeys([...st.fav]);else if(tab==='recent')await needKeys(st.rec);else await load(tab);if(st.tab===tab){drawFilters();apply();counts();}}
  catch{if(st.tab===tab){drawFilters();apply();toast('内容加载失败，请稍后重试');}}
 }
