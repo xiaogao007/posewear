@@ -243,6 +243,42 @@ const server=http.createServer((req,res)=>{
    await page.locator('[data-history-preview]').first().click();await page.waitForSelector('#wbPreview[open]');await page.keyboard.press('Escape');
    passed('history remains usable in a narrow two-column dark layout and reuses the original-image modal');await context.close();
   }
+  {
+   const {context,page}=await setup(),crypto=require('node:crypto'),hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
+   const second=fs.readFileSync(path.join(__dirname,'fixtures/mk2.png')),third=fs.readFileSync(path.join(__dirname,'fixtures/person.png')),at='2026-12-06T14:00:00.000Z';
+   await page.click('#wbHMore');await page.waitForSelector('#historyEmpty:visible');
+   await page.evaluate(async({first,foreign,at})=>{const database=await new Promise(resolve=>{const q=indexedDB.open('lk-studio',1);q.onsuccess=()=>resolve(q.result)});await new Promise((resolve,reject)=>{const t=database.transaction('h','readwrite'),s=t.objectStore('h');s.add({t:Date.parse(at),after:new Blob([Uint8Array.from(atob(first),c=>c.charCodeAt(0))],{type:'image/png'}),model:'original-kept',mode:'tryon'});s.add({t:Date.parse(at)+100,owner:'other-account',after:new Blob([Uint8Array.from(atob(foreign),c=>c.charCodeAt(0))],{type:'image/png'}),model:'private-other'});t.oncomplete=resolve;t.onerror=()=>reject(t.error)});database.close()},{first:fixture.toString('base64'),foreign:third.toString('base64'),at});
+   const item=(bytes,index)=>({sha256:hash(bytes),width:bytes.readUInt32BE(16),height:bytes.readUInt32BE(20),model:'gpt-image-2',quality:'high',prompt:'Archived prompt '+index,mode:'tryon',recordedAt:at,label:'Archived look '+index,source:'fixture/'+index});
+   const entries=[item(fixture,1),item(second,2),item(third,3)],manifest=images=>({name:'history.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({format:'posewear-history-archive/v1',archiveId:'fixture-archive',images}))});
+   // All image filenames intentionally match. The importer must use image bytes, never filenames.
+   const pack=[manifest(entries),...[fixture,second,third].map(buffer=>({name:'look-01.png',mimeType:'image/png',buffer}))];
+   const newPack=[manifest(entries.slice(1)),...[second,third].map(buffer=>({name:'look-01.png',mimeType:'image/png',buffer}))];
+   const readAll=()=>page.evaluate(async()=>{const d=await new Promise(resolve=>{const q=indexedDB.open('lk-studio',1);q.onsuccess=()=>resolve(q.result)});const rows=await new Promise(resolve=>{const q=d.transaction('h').objectStore('h').getAll();q.onsuccess=()=>resolve(q.result.map(({after,before,...r})=>r))});d.close();return rows});
+   await page.getByText('从归档恢复',{exact:true}).click();await page.setInputFiles('#historyArchiveFiles',pack);await page.waitForFunction(()=>document.querySelector('#historyArchiveStatus').textContent.includes('可新增 2 张，已有 1 张'));
+   await page.click('#historyArchiveApply');await page.waitForFunction(()=>document.querySelector('#historyArchiveStatus').textContent.includes('恢复完成：新增 2 张，跳过 1 张'));
+   let rows=await readAll();assert.equal(rows.length,4);assert.equal(rows.find(r=>r.model==='original-kept').t,Date.parse(at));assert.equal(rows.filter(r=>r.recovery).length,2);assert.equal(new Set(rows.map(r=>r.t)).size,4);
+   assert.equal(rows.find(r=>r.sha256===hash(third)&&!r.owner).recovery.recordedAt,at);assert.equal(rows.find(r=>r.sha256===hash(second)).prompt,'Archived prompt 2');assert.match(await page.textContent('#historyGrid'),/归档恢复/);assert.doesNotMatch(await page.textContent('#historyGrid'),/private-other/);
+   const [download]=await Promise.all([page.waitForEvent('download'),page.locator('#historyGrid article').filter({hasText:'归档恢复'}).first().locator('[data-history-download]').click()]);assert.ok([hash(second),hash(third)].includes(hash(fs.readFileSync(await download.path()))));
+   passed('archive recovery deduplicates actual PNG bytes, preserves originals, prompts and recorded times, resolves key collisions and isolates other-account history');
+   await page.setInputFiles('#historyArchiveFiles',pack);await page.waitForFunction(()=>document.querySelector('#historyArchiveStatus').textContent.includes('可新增 0 张，已有 3 张'));assert.equal(await page.locator('#historyArchiveApply').isVisible(),false);assert.equal((await readAll()).length,4);
+   await page.click('#historyArchiveUndo');await page.waitForFunction(()=>document.querySelector('#historyArchiveStatus').textContent.includes('已撤销本次恢复的 2 张'));rows=await readAll();assert.equal(rows.length,2);assert.ok(rows.every(r=>!r.recovery));
+   passed('repeated archive selection is idempotent and undo removes only the records added by that recovery');
+   await page.setInputFiles('#historyArchiveFiles',[manifest([{...entries[1],sha256:'0'.repeat(64)}]),{name:'look-01.png',mimeType:'image/png',buffer:second}]);await page.waitForFunction(()=>document.querySelector('#historyArchiveStatus').textContent.includes('不匹配'));assert.equal((await readAll()).length,2);
+   await page.setInputFiles('#historyArchiveFiles',newPack);await page.waitForFunction(()=>document.querySelector('#historyArchiveStatus').textContent.includes('可新增 2 张'));
+   await page.evaluate(()=>{const original=IDBObjectStore.prototype.add;let calls=0;IDBObjectStore.prototype.add=function(...args){if(this.name==='h'&&++calls===2){IDBObjectStore.prototype.add=original;throw new DOMException('fixture quota','QuotaExceededError')}return original.apply(this,args)}});
+   await page.click('#historyArchiveApply');await page.waitForFunction(()=>document.querySelector('#historyArchiveStatus').textContent.includes('空间不足'));assert.equal((await readAll()).length,2);
+   await page.click('#historyArchiveApply');await page.waitForFunction(()=>document.querySelector('#historyArchiveStatus').textContent.includes('恢复完成：新增 2 张'));assert.equal((await readAll()).length,4);
+   await page.click('#historyArchiveUndo');await page.waitForFunction(()=>document.querySelector('#historyArchiveStatus').textContent.includes('已撤销本次恢复的 2 张'));
+   passed('corrupt originals never write; a quota failure after one queued insert atomically rolls back and can be retried');
+   const other=await context.newPage();other.on('pageerror',error=>errors.push(error.message));await other.goto(url+'/#history');await other.waitForFunction(()=>window.WB&&!document.querySelector('#historyMore').disabled);await other.getByText('从归档恢复',{exact:true}).click();
+   await Promise.all([page.setInputFiles('#historyArchiveFiles',newPack),other.setInputFiles('#historyArchiveFiles',newPack)]);for(const p of [page,other])await p.waitForFunction(()=>document.querySelector('#historyArchiveStatus').textContent.includes('可新增 2 张'));
+   await Promise.all([page.click('#historyArchiveApply'),other.click('#historyArchiveApply')]);for(const p of [page,other])await p.waitForFunction(()=>document.querySelector('#historyArchiveStatus').textContent.includes('恢复完成'));
+   rows=await readAll();assert.equal(rows.length,4);assert.equal(rows.filter(r=>r.recovery).length,2);const statuses=await Promise.all([page.textContent('#historyArchiveStatus'),other.textContent('#historyArchiveStatus')]);assert.ok(statuses.some(s=>s.includes('新增 0 张，跳过 2 张')));
+   await page.setInputFiles('#historyArchiveFiles',pack);await page.waitForFunction(()=>document.querySelector('#historyArchiveStatus').textContent.includes('已校验'));
+   await page.evaluate(()=>{PWAccess.state.user={id:'different-account'};document.dispatchEvent(new CustomEvent('posewear-library-access-change'))});assert.equal(await page.locator('#historyArchiveApply').isVisible(),false);assert.equal((await readAll()).length,4);
+   passed('concurrent imports share a write lock and recheck hashes; account changes cancel prepared recovery plans');
+   await context.close();
+  }
   assert.deepEqual(errors,[]);fs.writeFileSync(path.join(artifacts,'results.json'),JSON.stringify({checks,errors},null,2));console.log(`PASS ${checks.length} checks; zero browser errors; all model requests mocked`);
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 })().catch(error=>{console.error(error);server.close();process.exitCode=1;});

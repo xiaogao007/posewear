@@ -345,8 +345,10 @@ $('#wbUse').onclick=async()=>{const r=W.results[W.ri];if(!r)return;const x=await
 function setX(x){$('#wbCmp').style.setProperty('--x',x+'%');$('#wbRange').value=x}$('#wbRange').oninput=e=>setX(e.target.value);
 // ---------- IndexedDB ----------
 let dbp;const db=()=>dbp||(dbp=new Promise((r,j)=>{const q=indexedDB.open('lk-studio',1);q.onupgradeneeded=()=>q.result.createObjectStore('h',{keyPath:'t'});q.onsuccess=()=>r(q.result);q.onerror=()=>j(q.error)}));
-const tx=async(m,f)=>{const d=await db();return new Promise((r,j)=>{const t=d.transaction('h',m),s=t.objectStore('h'),q=f(s);t.oncomplete=()=>r(q&&q.result);t.onerror=()=>j(t.error)})};
-async function save(rec){try{await tx('readwrite',s=>s.put(rec))}catch(e){toast('图片已生成，但记录保存失败，请先下载原图。')}}
+const tx=async(m,f)=>{const d=await db();return new Promise((r,j)=>{const t=d.transaction('h',m),s=t.objectStore('h');let q;t.oncomplete=()=>r(q&&q.result);t.onerror=t.onabort=()=>j(t.error||Error('记录保存已中止'));try{q=f(s)}catch(error){t.abort();j(error)}})};
+const withHistoryWrite=task=>navigator.locks?navigator.locks.request('posewear-history-write',task):task();
+const imageHash=async blob=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('');
+async function save(rec){try{rec.sha256=await imageHash(rec.after);await withHistoryWrite(()=>tx('readwrite',s=>s.put(rec)))}catch(e){toast('图片已生成，但记录保存失败，请先下载原图。')}}
 const historyOwner=()=>window.PWAccess.state.user?.id||null;
 const canReadHistory=(r,owner=historyOwner())=>!r.owner||r.owner===owner;
 // Read only one page of original Blobs. Older records stay in IndexedDB until explicitly deleted.
@@ -363,13 +365,13 @@ async function hist(){const epoch=++histEpoch,owner=historyOwner();try{const {re
  }catch(e){if(epoch===histEpoch)toast('生成记录读取失败，请稍后重试')}
  if(epoch===histEpoch&&!$('#studioHistory').hidden)await loadHistoryPage(true)
 }
-$('#wbHist').onclick=async e=>{const d=e.target.closest('[data-del]');if(d){e.stopPropagation();const rec=(W.hist||[]).find(x=>x.t==d.dataset.del);await tx('readwrite',s=>s.delete(+d.dataset.del));await hist();if(rec)toast('已删除 1 条记录',async()=>{await tx('readwrite',s=>s.put(rec));hist()});return}const b=e.target.closest('[data-t]');if(!b)return;const r=W.hist.find(x=>x.t==b.dataset.t);if(r){W.results=[r];show(0,(PROV[r.prov]||{name:r.prov}).name+' · '+r.model+' · '+new Date(r.t).toLocaleString('zh-CN'));$('#wbStage').scrollIntoView({behavior:'smooth',block:'nearest'})}};
-$('#wbHClr').onclick=async()=>{const owner=historyOwner();try{const all=((await tx('readonly',s=>s.getAll()))||[]).filter(r=>canReadHistory(r,owner));if(owner!==historyOwner())return;if(!all.length)return toast('还没有生成记录');await tx('readwrite',s=>{all.forEach(r=>s.delete(r.t))});await hist();toast(`已清空 ${all.length} 条记录`,async()=>{await tx('readwrite',s=>{all.forEach(r=>s.put(r))});hist()})}catch(e){toast('清空失败，请稍后重试')}};
+$('#wbHist').onclick=async e=>{const d=e.target.closest('[data-del]');if(d){e.stopPropagation();const rec=(W.hist||[]).find(x=>x.t==d.dataset.del);await withHistoryWrite(()=>tx('readwrite',s=>s.delete(+d.dataset.del)));await hist();if(rec)toast('已删除 1 条记录',async()=>{await withHistoryWrite(()=>tx('readwrite',s=>s.put(rec)));hist()});return}const b=e.target.closest('[data-t]');if(!b)return;const r=W.hist.find(x=>x.t==b.dataset.t);if(r){W.results=[r];show(0,(PROV[r.prov]||{name:r.prov}).name+' · '+r.model+' · '+new Date(r.t).toLocaleString('zh-CN'));$('#wbStage').scrollIntoView({behavior:'smooth',block:'nearest'})}};
+$('#wbHClr').onclick=async()=>{const owner=historyOwner();try{const all=await withHistoryWrite(async()=>{const records=((await tx('readonly',s=>s.getAll()))||[]).filter(r=>canReadHistory(r,owner));if(owner!==historyOwner())return[];await tx('readwrite',s=>{records.forEach(r=>s.delete(r.t))});return records});if(!all.length)return toast('还没有生成记录');await hist();toast(`已清空 ${all.length} 条记录`,async()=>{await withHistoryWrite(()=>tx('readwrite',s=>{all.forEach(r=>s.put(r))}));hist()})}catch(e){toast('清空失败，请稍后重试')}};
 // ---------- 独立生成历史页 ----------
 const historyPage={records:[],urls:[],epoch:0,loading:false,more:false};
 function resetHistoryPage(){historyPage.epoch++;historyPage.urls.forEach(URL.revokeObjectURL);historyPage.urls=[];historyPage.records=[];historyPage.loading=false;historyPage.more=false;$('#historyGrid').replaceChildren();$('#historyGrid').setAttribute('aria-busy','false');$('#historyCount').textContent='';$('#historyStatus').textContent='';$('#historyEmpty').hidden=true;$('#historyMore').hidden=true}
-function historyCard(r){const u=URL.createObjectURL(r.after);historyPage.urls.push(u);const date=new Date(r.t),time=date.toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}),kind=r.mode=='gen'?'生图':'试穿',details=[r.width&&r.height?`${r.width}×${r.height} px`:'',r.model].filter(Boolean).join(' · ');
- return`<article class="history-card"><button class="history-photo" data-history-preview="${r.t}" aria-label="预览 ${esc(time)} 的${kind}图片"><img src="${u}" alt="${esc(r.label||kind+'结果')}" loading="lazy" decoding="async"><span>${kind}</span></button><div class="history-info"><time datetime="${date.toISOString()}">${esc(time)}</time><p title="${esc(details)}">${esc(details||'历史生成图片')}</p><div class="history-actions"><button class="sm" data-history-download="${r.t}">下载原图</button><button class="sm ghost" data-history-use="${r.t}">工作台打开</button><button class="icon" data-history-delete="${r.t}" aria-label="删除 ${esc(time)} 的记录" title="删除记录">×</button></div></div></article>`
+function historyCard(r){const u=URL.createObjectURL(r.after);historyPage.urls.push(u);const date=new Date(r.recovery?.recordedAt||r.t),time=r.recovery&&!r.recovery.recordedAt?'原时间未记录':date.toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}),kind=r.mode=='gen'?'生图':'试穿',details=[r.width&&r.height?`${r.width}×${r.height} px`:'',r.model].filter(Boolean).join(' · ');
+ return`<article class="history-card"><button class="history-photo" data-history-preview="${r.t}" aria-label="预览 ${esc(time)} 的${kind}图片"><img src="${u}" alt="${esc(r.label||kind+'结果')}" loading="lazy" decoding="async"><span>${r.recovery?'归档恢复':kind}</span></button><div class="history-info"><time datetime="${date.toISOString()}"${r.recovery?' title="归档记录时间"':''}>${r.recovery?'归档：':''}${esc(time)}</time><p title="${esc(details)}">${esc(details||'历史生成图片')}</p><div class="history-actions"><button class="sm" data-history-download="${r.t}">下载原图</button><button class="sm ghost" data-history-use="${r.t}">工作台打开</button><button class="icon" data-history-delete="${r.t}" aria-label="删除 ${esc(time)} 的记录" title="删除记录">×</button></div></div></article>`
 }
 async function loadHistoryPage(reset=false){if(reset)resetHistoryPage();if(historyPage.loading)return;const epoch=historyPage.epoch,owner=historyOwner();historyPage.loading=true;$('#historyGrid').setAttribute('aria-busy','true');$('#historyMore').disabled=true;$('#historyStatus').textContent='正在读取生成记录…';
  try{const before=historyPage.records.at(-1)?.t??null,{records,more}=await readHistory(before,24,owner);if(epoch!==historyPage.epoch||owner!==historyOwner())return;
@@ -380,9 +382,58 @@ async function loadHistoryPage(reset=false){if(reset)resetHistoryPage();if(histo
 $('#historyMore').onclick=()=>loadHistoryPage();
 $('#historyGrid').onclick=async e=>{const b=e.target.closest('button');if(!b)return;const key=b.dataset.historyPreview??b.dataset.historyDownload??b.dataset.historyUse??b.dataset.historyDelete,r=historyPage.records.find(r=>r.t==key);if(!r||!canReadHistory(r))return;
  if(b.dataset.historyPreview){openPreview(b,r);return}if(b.dataset.historyDownload){downloadResult(r);return}if(b.dataset.historyUse){W.results=[r];history.pushState(null,'','#studio');A.setTab('studio');show(0);$('#wbPreviewOpen').focus({preventScroll:true});return}
- if(b.dataset.historyDelete){b.disabled=true;try{await tx('readwrite',s=>s.delete(r.t));await hist();toast('已删除 1 条记录',async()=>{await tx('readwrite',s=>s.put(r));hist()})}catch(e){b.disabled=false;toast('删除失败，请稍后重试')}}
+ if(b.dataset.historyDelete){b.disabled=true;try{await withHistoryWrite(()=>tx('readwrite',s=>s.delete(r.t)));await hist();toast('已删除 1 条记录',async()=>{await withHistoryWrite(()=>tx('readwrite',s=>s.put(r)));hist()})}catch(e){b.disabled=false;toast('删除失败，请稍后重试')}}
 };
-document.addEventListener('posewear-tab-change',e=>{if(preview.open)preview.close();if(e.detail.tab!=='history')resetHistoryPage()});
+// Archive imports read local files only. Hash originals before writing and never replace existing rows.
+const archiveState={epoch:0,plan:null,busy:false},archiveStatus=$('#historyArchiveStatus');
+const archiveText=(value,max)=>typeof value==='string'?value.slice(0,max):'';
+function archiveUndoButton(){const last=LS('wbLastRecovery');$('#historyArchiveUndo').hidden=!last||last.owner!==historyOwner();$('#historyArchiveUndo').disabled=archiveState.busy}
+function archiveBusy(on,committing=false){archiveState.busy=on;$('#historyArchiveChoose').disabled=on;$('#historyArchiveApply').disabled=on;$('#historyArchiveCancel').disabled=committing;$('#historyArchiveProgress').hidden=!on;archiveUndoButton()}
+function resetArchive(){archiveState.epoch++;archiveState.plan=null;archiveBusy(false);$('#historyArchiveFiles').value='';$('#historyArchiveApply').hidden=true;$('#historyArchiveCancel').hidden=true;archiveStatus.textContent=''}
+function archiveGuard(epoch,owner){if(epoch!==archiveState.epoch||owner!==historyOwner())throw new DOMException('Cancelled','AbortError')}
+async function existingImageHashes(records,owner,guard){const hashes=new Set();for(const r of records){guard();if(canReadHistory(r,owner)&&r.after instanceof Blob)hashes.add(await imageHash(r.after))}guard();return hashes}
+function archiveFailure(error){return error.name==='QuotaExceededError'?'浏览器空间不足，恢复未完成，请保留原图后重试。':error.message||'恢复失败，请重试。'}
+$('#historyArchiveChoose').onclick=()=>$('#historyArchiveFiles').click();
+$('#historyArchiveCancel').onclick=()=>{resetArchive();archiveStatus.textContent='已取消恢复'};
+$('#historyArchiveFiles').onchange=async e=>{
+ const files=[...e.target.files];if(!files.length)return;resetArchive();const epoch=archiveState.epoch,owner=historyOwner(),guard=()=>archiveGuard(epoch,owner);archiveBusy(true);$('#historyArchiveCancel').hidden=false;
+ try{
+  const manifests=files.filter(f=>/\.json$/i.test(f.name));if(manifests.length!==1||manifests[0].size>5*1024*1024)throw Error('请选择一份恢复清单和对应的 PNG 原图。');
+  const manifest=JSON.parse(await manifests[0].text());guard();if(manifest.format!=='posewear-history-archive/v1'||!Array.isArray(manifest.images)||!manifest.images.length||manifest.images.length>500)throw Error('恢复清单格式不正确（每次最多 500 张）。');
+  const entries=new Map();for(const raw of manifest.images){if(!raw||!/^([a-f0-9]{64})$/i.test(raw.sha256)||!Number.isInteger(raw.width)||!Number.isInteger(raw.height)||raw.width<1||raw.height<1||raw.width>16384||raw.height>16384)throw Error('恢复清单中的图片信息不完整。');const key=raw.sha256.toLowerCase();if(!entries.has(key))entries.set(key,raw)}
+  const originals=files.filter(f=>/\.png$/i.test(f.name));if(originals.length>500)throw Error('每次最多选择 500 张原图。');const images=new Map(),progress=$('#historyArchiveProgress');progress.max=Math.max(originals.length,1);progress.value=0;
+  for(let i=0;i<originals.length;i++){
+   guard();const file=originals[i];if(file.size>50*1024*1024)throw Error('单张原图不能超过 50 MB。');archiveStatus.textContent=`正在校验原图 ${i+1}/${originals.length}…`;
+   const sha256=await imageHash(file),raw=entries.get(sha256);guard();if(!raw)throw Error('有图片与恢复清单不匹配，请选择未经修改的原图。');
+   const header=new Uint8Array(await file.slice(0,24).arrayBuffer());if(header.length!==24||[137,80,78,71,13,10,26,10].some((v,j)=>header[j]!==v)||String.fromCharCode(...header.slice(12,16))!=='IHDR')throw Error('请选择有效的 PNG 原图。');
+   const view=new DataView(header.buffer);if(view.getUint32(16)!==raw.width||view.getUint32(20)!==raw.height)throw Error('图片尺寸与恢复清单不匹配。');
+   if(!images.has(sha256)){const recordedAt=typeof raw.recordedAt==='string'&&Number.isFinite(Date.parse(raw.recordedAt))?new Date(raw.recordedAt).toISOString():null;images.set(sha256,{file,sha256,width:raw.width,height:raw.height,model:archiveText(raw.model,160),prompt:archiveText(raw.prompt,60000),mode:raw.mode==='gen'?'gen':'tryon',label:archiveText(raw.label,300),recordedAt,quality:archiveText(raw.quality,32),source:archiveText(raw.source,300),nativeGeneration:raw.nativeGeneration===true})}progress.value=i+1;
+  }
+  if(images.size!==entries.size)throw Error(`原图不完整：清单有 ${entries.size} 张，已匹配 ${images.size} 张。`);
+  archiveStatus.textContent='正在核对已有记录…';const records=(await tx('readonly',s=>s.getAll()))||[],hashes=await existingImageHashes(records,owner,guard);guard();const values=[...images.values()],duplicates=values.filter(r=>hashes.has(r.sha256)).length;
+  archiveState.plan={owner,archiveId:archiveText(manifest.archiveId,200),images:values};$('#historyArchiveApply').hidden=duplicates===values.length;$('#historyArchiveApply').textContent=`恢复 ${values.length-duplicates} 张`;
+  archiveStatus.textContent=`已校验 ${values.length} 张原图；可新增 ${values.length-duplicates} 张，已有 ${duplicates} 张将跳过。`;$('#historyArchiveCancel').hidden=false;
+ }catch(error){if(error.name!=='AbortError'&&epoch===archiveState.epoch)archiveStatus.textContent=archiveFailure(error)}finally{if(epoch===archiveState.epoch)archiveBusy(false)}
+};
+$('#historyArchiveApply').onclick=async()=>{
+ const plan=archiveState.plan;if(!plan||archiveState.busy)return;const epoch=archiveState.epoch,owner=plan.owner,guard=()=>archiveGuard(epoch,owner);archiveBusy(true,true);$('#historyArchiveProgress').removeAttribute('value');archiveStatus.textContent='正在重新核对已有图片…';
+ try{const result=await withHistoryWrite(async()=>{
+   guard();const all=(await tx('readonly',s=>s.getAll()))||[],hashes=await existingImageHashes(all,owner,guard),wanted=plan.images.filter(r=>!hashes.has(r.sha256));guard();
+   const bytes=wanted.reduce((n,r)=>n+r.file.size,0),estimate=await navigator.storage?.estimate?.();if(estimate?.quota&&estimate.quota-estimate.usage<bytes*1.05)throw Error('浏览器可用空间不足，尚未写入任何图片。');guard();
+   const keys=new Set(all.map(r=>r.t)),importedAt=new Date().toISOString(),importId=crypto.randomUUID();
+   const records=wanted.map(image=>{let t=image.recordedAt?Date.parse(image.recordedAt):Date.now();while(keys.has(t))t++;keys.add(t);return{t,owner,prov:'archive',model:image.model,prompt:image.prompt,mode:image.mode,label:image.label,before:null,after:image.file,width:image.width,height:image.height,sha256:image.sha256,recovery:{importId,archiveId:plan.archiveId,importedAt,recordedAt:image.recordedAt,quality:image.quality,source:image.source,nativeGeneration:image.nativeGeneration}}});
+   archiveStatus.textContent=`正在保存 ${records.length} 张原图…`;if(records.length)await tx('readwrite',s=>{records.forEach(r=>s.add(r))});return{records,skipped:plan.images.length-records.length,importId};
+  });guard();if(result.records.length)SV('wbLastRecovery',{id:result.importId,owner,count:result.records.length});archiveState.plan=null;$('#historyArchiveApply').hidden=true;$('#historyArchiveCancel').hidden=true;await hist();guard();
+  archiveStatus.textContent=`恢复完成：新增 ${result.records.length} 张，跳过 ${result.skipped} 张重复图片。原图与已有记录均保留。`;toast(`已恢复 ${result.records.length} 张，跳过 ${result.skipped} 张重复图片`);
+ }catch(error){if(error.name!=='AbortError'&&epoch===archiveState.epoch)archiveStatus.textContent=archiveFailure(error)}finally{if(epoch===archiveState.epoch)archiveBusy(false)}
+};
+$('#historyArchiveUndo').onclick=async()=>{
+ const last=LS('wbLastRecovery'),owner=historyOwner();if(!last||last.owner!==owner||archiveState.busy)return;archiveBusy(true,true);
+ try{const count=await withHistoryWrite(async()=>{const all=(await tx('readonly',s=>s.getAll()))||[],records=all.filter(r=>(r.owner||null)===owner&&r.recovery?.importId===last.id);if(owner!==historyOwner())throw new DOMException('Cancelled','AbortError');await tx('readwrite',s=>{records.forEach(r=>s.delete(r.t))});return records.length});SV('wbLastRecovery',null);await hist();archiveStatus.textContent=`已撤销本次恢复的 ${count} 张图片，原有记录保留。`}
+ catch(error){if(error.name!=='AbortError')archiveStatus.textContent=archiveFailure(error)}finally{archiveBusy(false)}
+};
+document.addEventListener('posewear-library-access-change',resetArchive);archiveUndoButton();
+document.addEventListener('posewear-tab-change',e=>{if(preview.open)preview.close();if(e.detail.tab!=='history'){resetHistoryPage();if(!archiveState.busy)resetArchive()}});
 // ---------- 对外 ----------
 let inited=false;async function init(){if(inited)return;inited=true;const gk=[].concat(g0.g||[]),pk=(g0.p||[]).filter(x=>Array.isArray(x));const need=[gk.length&&'costume',pk.length&&'pose'].filter(Boolean);if(need.length)await Promise.all(need.map(A.load)).catch(()=>{});
  if(!W.garments.length)W.garments=gk.filter(k=>A.ok(A.ITEMS[k])).slice(0,1).map(k=>({kind:'lib',k}));if(!W.poses.length)W.poses=pk.filter(x=>A.ok(A.ITEMS[x[0]])).slice(0,6).map(x=>({kind:'lib',k:x[0],ai:x[1]??A.ITEMS[x[0]].ai}))}

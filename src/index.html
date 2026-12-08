@@ -57,6 +57,7 @@
 <section id="studioHistory" hidden aria-labelledby="historyT"><div class="history-inner">
 <div class="history-head"><div><h1 id="historyT" tabindex="-1">生成记录</h1><p>保存在此浏览器的生成图片，随时查看和继续使用。</p></div><button id="historyBack" data-go="studio">← 返回工作台</button></div>
 <div class="history-toolbar"><span id="historyCount" role="status" aria-live="polite"></span><span>最新生成在前 · 仅本机</span></div>
+<details id="historyRestore" class="history-restore"><summary>从归档恢复</summary><p>选择恢复清单（JSON）和对应的 PNG 原图。文件仅存入此浏览器，按图片内容去重，保留已有记录。</p><div class="row"><button id="historyArchiveChoose">选择归档文件</button><input id="historyArchiveFiles" type="file" accept=".json,image/png" multiple hidden><button id="historyArchiveApply" class="pri" hidden>恢复图片</button><button id="historyArchiveCancel" class="ghost" hidden>取消</button><button id="historyArchiveUndo" class="ghost" hidden>撤销本次恢复</button></div><progress id="historyArchiveProgress" max="1" value="0" hidden aria-label="归档校验进度"></progress><p id="historyArchiveStatus" class="fine" role="status" aria-live="polite"></p></details>
 <div id="historyGrid" class="history-grid" aria-label="历史生成图片" aria-busy="false"></div>
 <div id="historyEmpty" class="history-empty" hidden><h2>还没有生成记录</h2><p>在工作台生成图片后，会自动保存在这里。</p><button class="pri" data-go="studio">去生成图片</button></div>
 <div class="history-footer"><p id="historyStatus" class="fine" role="status" aria-live="polite"></p><button id="historyMore" hidden>加载更多</button></div>

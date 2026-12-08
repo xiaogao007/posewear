@@ -53,6 +53,8 @@ API settings automatically fetch the current supplier's image-model list on open
 
 工作台保留横向生成记录及清空操作，新增「查看更多」进入独立的 #history 页面。历史页按生成时间倒序，每次读取 24 条，支持加载更多、原图预览/下载和在工作台打开；返回、浏览器前进后退、直接访问及刷新均可用。侧栏只读取最近 40 条，原记录不因新生成而自动淘汰；清空仍作用于当前可见账户的全部本机记录并支持撤销。沿用 IndexedDB 和账户隔离，账户切换立即清除旧页面与预览，异步旧结果不得重新出现。空态、读取失败重试、手机与深色模式均需可用。
 
+历史页「从归档恢复」仅在浏览器读取清单与 PNG 原图，不上传图片到服务器。以原图 SHA-256 核对清单及已有可见记录，重复导入不新增重复行；提交时重新核对并与新生成写入共享锁，使用原子事务新增，不覆盖已有记录。清单、原图、尺寸或校验不一致时不写入。归档时间标明为记录时间，缺失信息留空，新增项标记「归档恢复」；可撤销本次新增，保留恢复前记录。账户切换取消未提交计划。验证重复与并发导入、时间键冲突、损坏文件、配额失败的原子回滚和账户隔离。
+
 Clicking a generated result opens a native modal with the original Blob, actual pixel dimensions, fit-to-window/original-size controls and original-byte download. Support keyboard activation, Escape, backdrop/close, focus return, and internal scrolling on narrow screens. Comparison dragging must still work without opening the preview. Historical results use the same preview. While the preview is open, suppress workbench/gallery global shortcuts.
 
 src/studio.js owns model-specific output capabilities; use the existing native selects and src/style.css tokens. Persist aspect ratio, resolution tier and GPT Image quality locally. Standard size and explicit medium quality are the defaults for GPT Image; higher settings state the cost/time tradeoff. Unsupported saved settings remain visible and block generation until corrected, without silently changing the model or tier. Freeze output settings during a run and preserve size/quality through protocol fallbacks. Gemini uses imageConfig; Seedream uses its own size capability; neither receives OpenAI quality. Unknown models expose conservative capabilities.
